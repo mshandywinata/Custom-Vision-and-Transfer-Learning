@@ -1,10 +1,15 @@
 
 import random
 import shutil
+import hashlib
 from pathlib import Path
 
-# Project directories
+# ==========================================
+# CONFIGURATION
+# ==========================================
+
 PROJECT_DIR = Path(__file__).resolve().parent.parent
+
 SOURCE_DIR = PROJECT_DIR / "dataset"
 OUTPUT_DIR = PROJECT_DIR / "dataset_split"
 
@@ -12,16 +17,69 @@ CLASSES = ["mouse", "phone", "bottle"]
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 
-random.seed(42)
+TRAIN_RATIO = 0.8
+VALIDATION_RATIO = 0.1
+TEST_RATIO = 0.1
 
+RANDOM_SEED = 42
+
+random.seed(RANDOM_SEED)
+
+
+# ==========================================
+# DUPLICATE DETECTION
+# ==========================================
+
+def get_image_hash(image_path):
+
+    with open(image_path, "rb") as file:
+        return hashlib.sha256(file.read()).hexdigest()
+
+
+def remove_exact_duplicates(images, class_name):
+
+    unique_images = []
+    hashes = {}
+
+    for image_path in images:
+
+        image_hash = get_image_hash(image_path)
+
+        if image_hash in hashes:
+
+            print(
+                f"Duplicate detected in {class_name}: "
+                f"{image_path.name} matches "
+                f"{hashes[image_hash].name}"
+            )
+
+        else:
+
+            hashes[image_hash] = image_path
+            unique_images.append(image_path)
+
+    removed = len(images) - len(unique_images)
+
+    if removed > 0:
+        print(f"Removed {removed} exact duplicate(s).")
+
+    return unique_images
+
+
+# ==========================================
+# DATASET SPLITTING
+# ==========================================
 
 def split_images(images):
+
+    images = images.copy()
     random.shuffle(images)
 
     total = len(images)
 
-    train_end = int(total * 0.8)
-    val_end = int(total * 0.9)
+    train_end = int(total * TRAIN_RATIO)
+
+    val_end = train_end + int(total * VALIDATION_RATIO)
 
     return {
         "train": images[:train_end],
@@ -30,46 +88,111 @@ def split_images(images):
     }
 
 
+# ==========================================
+# MAIN
+# ==========================================
+
 def main():
+
+    print("========== DATASET SPLITTING ==========")
 
     # Prevent accidental duplicate splitting
     if OUTPUT_DIR.exists():
-        print("Error: dataset_split already exists.")
-        print("Remove it before running this script again.")
+
+        print("\nError: dataset_split already exists.")
+        print("Remove the existing dataset_split folder")
+        print("before running this script again.")
+
         return
+
+    # Check source directory
+    if not SOURCE_DIR.is_dir():
+
+        print(f"\nError: Source folder not found: {SOURCE_DIR}")
+        return
+
+    # Validate all class folders before copying anything
+    class_images = {}
 
     for class_name in CLASSES:
 
         class_folder = SOURCE_DIR / class_name
 
-        if not class_folder.exists():
-            print(f"Missing folder: {class_name}")
+        if not class_folder.is_dir():
+
+            print(f"\nError: Missing folder: {class_folder}")
             return
 
         images = [
             file for file in class_folder.iterdir()
-            if file.suffix.lower() in IMAGE_EXTENSIONS
+            if file.is_file()
+            and file.suffix.lower() in IMAGE_EXTENSIONS
         ]
 
+        print(f"\n{class_name.upper()}")
+        print(f"Original images: {len(images)}")
+
+        # Remove exact duplicates
+        images = remove_exact_duplicates(images, class_name)
+
         if len(images) < 10:
-            print(f"Not enough images in {class_name}")
+
+            print(
+                f"Error: Not enough unique images "
+                f"in {class_name}."
+            )
+
             return
+
+        class_images[class_name] = images
+
+    # Split and copy images
+    for class_name in CLASSES:
+
+        images = class_images[class_name]
 
         splits = split_images(images)
 
-        print(f"\n{class_name.upper()}")
+        print(f"\n========== {class_name.upper()} ==========")
 
         for split_name, split_images_list in splits.items():
 
-            destination = OUTPUT_DIR / split_name / class_name
-            destination.mkdir(parents=True, exist_ok=True)
+            destination = (
+                OUTPUT_DIR / split_name / class_name
+            )
+
+            destination.mkdir(
+                parents=True,
+                exist_ok=True
+            )
 
             for image_path in split_images_list:
-                shutil.copy2(image_path, destination / image_path.name)
 
-            print(f"{split_name}: {len(split_images_list)} images")
+                shutil.copy2(
+                    image_path,
+                    destination / image_path.name
+                )
 
-    print("\nDataset splitting completed!")
+            print(
+                f"{split_name.capitalize()}: "
+                f"{len(split_images_list)} images"
+            )
+
+    # Final summary
+    print("\n========== SPLITTING SUMMARY ==========")
+
+    for split_name in ["train", "validation", "test"]:
+
+        total = sum(
+            len(list(
+                (OUTPUT_DIR / split_name / class_name).iterdir()
+            ))
+            for class_name in CLASSES
+        )
+
+        print(f"{split_name.capitalize()}: {total} images")
+
+    print("\nDataset splitting completed successfully!")
 
 
 if __name__ == "__main__":
